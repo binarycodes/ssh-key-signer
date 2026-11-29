@@ -51,6 +51,8 @@ jobs:
           git push origin "$TAG_NAME"
 
       - name: dispatch release workflow
+        if: steps.tag_extraction.outputs.version_tag != ''
+
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ steps.tag_extraction.outputs.version_tag }}
@@ -60,9 +62,10 @@ jobs:
           # workflow file name must match your release workflow file
           WORKFLOW_FILE="release-workflow.yml"
 
+          # dispatch on the tag: the release workflow reads the version from github.ref
           curl -fsSL \
             -X POST \
             -H "Accept: application/vnd.github+json" \
             -H "Authorization: Bearer ${GH_TOKEN}" \
             "https://api.github.com/repos/${REPO}/actions/workflows/${WORKFLOW_FILE}/dispatches" \
-            -d "$(printf '{"ref":"%s","inputs":{"tag":"%s"}}' "${GITHUB_REF_NAME:-main}" "${TAG_NAME}")"
+            -d "$(printf '{"ref":"%s","inputs":{"tag":"%s"}}' "${TAG_NAME}" "${TAG_NAME}")"
