@@ -67,13 +67,7 @@ func ExecuteCommand(t *testing.T, cmd *cobra.Command, args ...string) (stoutStr,
 				}
 				return
 			}
-			go func() {
-				// handles a single connection until EOF.
-				if serveErr := agent.ServeAgent(keyring, c); serveErr != nil {
-					_ = serveErr
-					return
-				}
-			}()
+			go agent.ServeAgent(keyring, c)
 		}
 	}()
 

@@ -49,6 +49,8 @@ linters:
         - fmt.Fprint
         - fmt.Fprintf
         - fmt.Fprintln
+        # always returns an error once the connection ends
+        - golang.org/x/crypto/ssh/agent.ServeAgent
     prealloc:
       simple: true
       range-loops: true
@@ -63,7 +65,9 @@ formatters:
   settings:
     gofumpt:
       module-path: binarycodes/ssh-keysign
-      extra-rules: true
+      extra:
+        group-params: true
+        clothe-returns: true
     gci:
       sections:
         - standard
