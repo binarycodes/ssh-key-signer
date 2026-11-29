@@ -67,9 +67,7 @@ func ExecuteCommand(t *testing.T, cmd *cobra.Command, args ...string) (stoutStr,
 				}
 				return
 			}
-			go func() {
-				_ = agent.ServeAgent(keyring, c) //nolint:errcheck // always returns an error once the connection ends
-			}()
+			go agent.ServeAgent(keyring, c)
 		}
 	}()
 
