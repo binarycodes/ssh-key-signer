@@ -104,15 +104,6 @@ jobs:
       - test
       - publish-artifact-name
 
-    strategy:
-      matrix:
-        go-version:
-          - '1.24'
-          - '1.25'
-        include:
-          - go-version: '1.25'
-            upload: true
-
     defaults:
       run:
         working-directory: ./${{ inputs.service }}
@@ -123,10 +114,10 @@ jobs:
         with:
           ref: ${{ inputs.sha }}
 
-      - name: setup Go ${{ matrix.go-version }}
+      - name: setup Go
         uses: actions/setup-go@v5
         with:
-          go-version: ${{ matrix.go-version }}
+          go-version-file: ${{ inputs.service }}/go.mod
           cache: true
           cache-dependency-path: |
             ${{ inputs.service }}/go.sum
@@ -136,7 +127,6 @@ jobs:
         run: make build VERSION="${{ inputs.artifactVersion }}"
 
       - name: upload build artifact
-        if: matrix.upload
         uses: actions/upload-artifact@v4
         with:
           name: ${{ needs.publish-artifact-name.outputs.artifact_name }}
