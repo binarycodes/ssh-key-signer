@@ -48,6 +48,31 @@ For background information, see:
 - https://wiki.archlinux.org/title/Package_signing
 - https://man.archlinux.org/man/pacman-key.8
 
+* Package Signing & Verification (Fedora, RHEL)
+
+The =.rpm= package carries an embedded OpenPGP signature from the same key as above.
+
+** Import the Signing Key
+
+Import the public key into the rpm keyring *once*:
+
+#+begin_src sh
+curl -fsSL -o binarycodes.asc \
+  'https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xB929081F184DE398E1487552FF8D24F0A3FC59A6'
+sudo rpm --import binarycodes.asc
+#+end_src
+
+** Verify and Install the Package
+
+=dnf= does not check signatures of local package files by default, so verify it first:
+
+#+begin_src sh
+VERSION=X.Y.Z  # the release to install
+curl -fsSLO "https://github.com/binarycodes/ssh-key-signer/releases/download/v${VERSION}/ssh-keysign-${VERSION}-1.x86_64.rpm"
+rpm --checksig "ssh-keysign-${VERSION}-1.x86_64.rpm"   # expect: digests signatures OK
+sudo dnf install "./ssh-keysign-${VERSION}-1.x86_64.rpm"
+#+end_src
+
 * Releasing
 
 See [[file:RELEASE.md][RELEASE.md]].
