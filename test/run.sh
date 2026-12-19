@@ -26,8 +26,9 @@ client_bin() {
     echo "/opt/ssh-keysign/$name"
 }
 
+# Runs as root: ssh-keygen aborts for a uid without a passwd entry, so the host uid cannot be used directly.
 run_client() {
-    compose run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp "$@"
+    compose run --rm "$@"
 }
 
 build() {
@@ -56,6 +57,7 @@ host() {
     rm -f "$TEST_DIR/keys/dummy-host-key-cert.pub"
     run_client client sh -euc "
         $bin host -c /config/host.yml
+        chown $(id -u):$(id -g) $cert
         ssh-keygen -L -f $cert
         ssh-keygen -L -f $cert | grep -q 'host certificate'
         ssh-keygen -L -f $cert | grep -qx '[[:space:]]*my-test-client'
@@ -71,6 +73,7 @@ user() {
     run_client -it client sh -euc "
         eval \"\$(ssh-agent -s)\" >/dev/null
         $bin user -c /config/user.yml
+        chown $(id -u):$(id -g) $cert
         ssh-keygen -L -f $cert
         ssh-keygen -L -f $cert | grep -q 'user certificate'
     "
