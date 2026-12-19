@@ -49,43 +49,6 @@ jobs:
           chmod +x "$RUNNER_TEMP/refuse"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
 
-      - name: read the bump from the label
-        id: bump
-        env:
-          LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
-          INPUT: ${{ inputs.bump }}
-        run: |
-          shape='(major|minor|patch|[0-9]+\.[0-9]+\.[0-9]+)'
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            grep -qE "^$shape?\$" <<< "$INPUT" \
-              || refuse "The bump input is '$INPUT'; it must be major, minor, patch, X.Y.Z or empty."
-            bump="$INPUT"
-          else
-            matches="$(tr ' ' '\n' <<< "$LABELS" | grep -E "^prepare-release(-$shape)?\$" || true)"
-            case "$(wc -w <<< "$matches")" in
-              1) bump="${matches#prepare-release}"; bump="${bump#-}" ;;
-              0) refuse "No label prepare-release or prepare-release-<major|minor|patch|X.Y.Z>; the labels are: $LABELS" ;;
-              *) refuse "More than one prepare-release label: $(tr '\n' ' ' <<< "$matches")" ;;
-            esac
-          fi
-          echo "bump=$bump" >> "$GITHUB_OUTPUT"
-
-      - name: read the release summary
-        env:
-          BODY: ${{ github.event.pull_request.body }}
-          INPUT: ${{ inputs.summary }}
-        run: |
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            summary="$INPUT"
-          else
-            summary="$(tr -d '\r' <<< "$BODY" \
-              | awk 'tolower($0) ~ /^##[[:space:]]+release summary[[:space:]]*$/ {p=1; next} /^##[[:space:]]/ {p=0} p')"
-          fi
-          summary="$(sed -e '/./,$!d' <<< "$summary" | sed -e ':a' -e '/^\n*$/{$d;N;ba' -e '}')"
-          [ -n "$summary" ] \
-            || refuse "No release summary: add a '## Release summary' section to the description of the PR labelled prepare-release."
-          printf '%s\n' "$summary" > "$RUNNER_TEMP/summary.md"
-
       - name: checkout main
         uses: actions/checkout@v7
         with:
@@ -111,65 +74,14 @@ jobs:
       - name: install git-cliff
         run: pip install --quiet git-cliff==2.14.2
 
-      - name: resolve the version
+      - name: plan the release
         id: version
         env:
-          BUMP: ${{ steps.bump.outputs.bump }}
-        run: |
-          current="$(mvn -f server/pom.xml help:evaluate -Dexpression=project.version -q -DforceStdout)"
-          grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' <<< "$current" \
-            || refuse "server/pom.xml's version '$current' is not plain X.Y.Z."
-          IFS=. read -r major minor patch <<< "$current"
-
-          # Which component moved from current to $1: major, minor or patch.
-          bump_of() {
-            IFS=. read -r a b _ <<< "$1"
-            if [ "$a" != "$major" ]; then echo major
-            elif [ "$b" != "$minor" ]; then echo minor
-            else echo patch
-            fi
-          }
-          rank() { case "$1" in major) echo 3 ;; minor) echo 2 ;; patch) echo 1 ;; esac; }
-
-          implied_version="$(git cliff --bumped-version 2>/dev/null)"
-          implied_version="${implied_version#v}"
-          [ "$implied_version" != "$current" ] || refuse "No commit since v$current to release."
-          implied="$(bump_of "$implied_version")"
-          echo "The commits since v$current imply a $implied bump."
-
-          case "$BUMP" in
-            '') bump="$implied" ;;
-            major|minor|patch) bump="$BUMP" ;;
-            *)
-              new="$BUMP"
-              if [ "$new" = "$current" ] \
-                 || [ "$(printf '%s\n%s\n' "$current" "$new" | sort -V | tail -1)" != "$new" ]; then
-                refuse "$new is not above the current version $current."
-              fi
-              bump="$(bump_of "$new")"
-              ;;
-          esac
-          if [ "$(rank "$bump")" -lt "$(rank "$implied")" ]; then
-            refuse "The commits since v$current call for a $implied bump, not $bump."
-          fi
-          case "$bump" in
-            major) new="${new:-$((major + 1)).0.0}" ;;
-            minor) new="${new:-$major.$((minor + 1)).0}" ;;
-            patch) new="${new:-$major.$minor.$((patch + 1))}" ;;
-          esac
-          echo "Releasing $new after $current: a $bump bump."
-          echo "version=$new" >> "$GITHUB_OUTPUT"
-
-      - name: check the release branch and tag do not exist
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          if [ -n "$(git ls-remote --heads origin "refs/heads/release/$VERSION")" ]; then
-            refuse "Branch release/$VERSION already exists; a release PR for it is open or was abandoned without deleting the branch."
-          fi
-          if [ -n "$(git ls-remote --tags origin "refs/tags/v$VERSION")" ]; then
-            refuse "Tag v$VERSION already exists."
-          fi
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
+          BODY: ${{ github.event.pull_request.body }}
+          BUMP_INPUT: ${{ inputs.bump }}
+          SUMMARY_INPUT: ${{ inputs.summary }}
+        run: tools/release-plan
 
       - name: bump the version
         working-directory: server

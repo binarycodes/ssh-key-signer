@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+#
+# Decide what a prepare-release would release, or refuse and say why.
+# Shared by the Release label gate and Prepare release, so both apply the same rules.
+#
+# Input (environment):
+#   GITHUB_EVENT_NAME  workflow_dispatch reads BUMP_INPUT and SUMMARY_INPUT; anything else
+#                      reads LABELS (space-separated) and BODY (the PR description)
+# Output:
+#   $GITHUB_OUTPUT     labelled=true|false, and when labelled: current, bump, version
+#   $RUNNER_TEMP       summary.md, and refusal.md when it refuses (exit 1)
+#
+# Run from the repository root, with tags fetched and git-cliff and mvn on PATH.
+
+set -euo pipefail
+
+RUNNER_TEMP="${RUNNER_TEMP:-$(mktemp -d)}"
+GITHUB_OUTPUT="${GITHUB_OUTPUT:-/dev/stdout}"
+
+refuse() {
+  printf '%s\n' "$*" | tee -a "$RUNNER_TEMP/refusal.md" >&2
+  echo "::error::$*"
+  exit 1
+}
+
+shape='(major|minor|patch|[0-9]+\.[0-9]+\.[0-9]+)'
+
+if [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]; then
+  grep -qE "^$shape?\$" <<< "${BUMP_INPUT:-}" \
+    || refuse "The bump input is '${BUMP_INPUT:-}'; it must be major, minor, patch, X.Y.Z or empty."
+  requested="${BUMP_INPUT:-}"
+  summary="${SUMMARY_INPUT:-}"
+else
+  matches="$(tr ' ' '\n' <<< "${LABELS:-}" | grep -E '^prepare-release' || true)"
+  case "$(wc -w <<< "$matches")" in
+    0)
+      echo "labelled=false" >> "$GITHUB_OUTPUT"
+      exit 0
+      ;;
+    1)
+      grep -qE "^prepare-release(-$shape)?\$" <<< "$matches" \
+        || refuse "Label $matches is not prepare-release or prepare-release-<major|minor|patch|X.Y.Z>."
+      requested="${matches#prepare-release}"
+      requested="${requested#-}"
+      ;;
+    *)
+      refuse "More than one prepare-release label: $(tr '\n' ' ' <<< "$matches")"
+      ;;
+  esac
+  summary="$(tr -d '\r' <<< "${BODY:-}" \
+    | awk 'tolower($0) ~ /^##[[:space:]]+release summary[[:space:]]*$/ {p=1; next} /^##[[:space:]]/ {p=0} p')"
+fi
+
+# Drop leading and trailing blank lines.
+summary="$(sed -e '/./,$!d' <<< "$summary" | sed -e ':a' -e '/^\n*$/{$d;N;ba' -e '}')"
+[ -n "$summary" ] \
+  || refuse "No release summary: add a '## Release summary' section to the description of the PR labelled prepare-release."
+printf '%s\n' "$summary" > "$RUNNER_TEMP/summary.md"
+
+current="$(mvn -f server/pom.xml help:evaluate -Dexpression=project.version -q -DforceStdout)"
+grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' <<< "$current" \
+  || refuse "server/pom.xml's version '$current' is not plain X.Y.Z."
+IFS=. read -r major minor patch <<< "$current"
+
+# Which component moved from current to $1.
+bump_of() {
+  local a b
+  IFS=. read -r a b _ <<< "$1"
+  if [ "$a" != "$major" ]; then echo major
+  elif [ "$b" != "$minor" ]; then echo minor
+  else echo patch
+  fi
+}
+rank() { case "$1" in major) echo 3 ;; minor) echo 2 ;; patch) echo 1 ;; esac; }
+
+implied_version="$(git cliff --bumped-version 2>/dev/null)"
+implied_version="${implied_version#v}"
+[ "$implied_version" != "$current" ] || refuse "No commit since v$current to release."
+implied="$(bump_of "$implied_version")"
+echo "The commits since v$current imply a $implied bump." >&2
+
+new=''
+case "$requested" in
+  '') bump="$implied" ;;
+  major|minor|patch) bump="$requested" ;;
+  *)
+    new="$requested"
+    if [ "$new" = "$current" ] \
+       || [ "$(printf '%s\n%s\n' "$current" "$new" | sort -V | tail -1)" != "$new" ]; then
+      refuse "$new is not above the current version $current."
+    fi
+    bump="$(bump_of "$new")"
+    ;;
+esac
+if [ "$(rank "$bump")" -lt "$(rank "$implied")" ]; then
+  refuse "The commits since v$current call for a $implied bump, not $bump."
+fi
+case "$bump" in
+  major) new="${new:-$((major + 1)).0.0}" ;;
+  minor) new="${new:-$major.$((minor + 1)).0}" ;;
+  patch) new="${new:-$major.$minor.$((patch + 1))}" ;;
+esac
+
+# Assigned first so a failing ls-remote stops the script instead of reading as "absent".
+branch="$(git ls-remote --heads origin "refs/heads/release/$new")"
+[ -z "$branch" ] \
+  || refuse "Branch release/$new already exists; a release PR for it is open or was abandoned without deleting the branch."
+tag="$(git ls-remote --tags origin "refs/tags/v$new")"
+[ -z "$tag" ] || refuse "Tag v$new already exists."
+
+echo "Releasing $new after $current: a $bump bump." >&2
+{
+  echo "labelled=true"
+  echo "current=$current"
+  echo "bump=$bump"
+  echo "version=$new"
+} >> "$GITHUB_OUTPUT"
