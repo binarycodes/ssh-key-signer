@@ -38,6 +38,10 @@ jobs:
             echo "::error::nfpm.yaml says $nfpm, server/pom.xml says $pom." >&2
             exit 1
           fi
+          if ! grep -qF "## [$pom]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no entry for $pom." >&2
+            exit 1
+          fi
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             if [ "${GITHUB_REF_NAME#v}" != "$pom" ]; then
               echo "::error::Tag $GITHUB_REF_NAME, but server/pom.xml says $pom." >&2
@@ -171,14 +175,20 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+
       - uses: actions/download-artifact@v8
         with:
           name: go-packages
           path: dist
 
+      # The notes come from CHANGELOG.md, so edits made in the release PR are what gets published.
       - name: create the release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.verify.outputs.version }}
         run: |
+          awk -v v="$VERSION" 'index($0, "## [" v "]") == 1 {p=1; next} /^## \[/ {p=0} p' CHANGELOG.md \
+            > "$RUNNER_TEMP/notes.md"
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --title "$GITHUB_REF_NAME" --generate-notes dist/*
+            --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" dist/*
