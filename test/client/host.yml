@@ -4,7 +4,7 @@ log-dest: "stderr"
 ca-server-url: "http://ssh-keysigner-server:8088"
 client-id: "my-test-client"
 client-secret: "UTRtYkyYN1nbgdPPbBru1FDVsE8ye5JE"
-token-url: "http://sso:8090/realms/my-test-realm/protocol/openid-connect/token"
+token-url: "http://sso.localhost:8090/realms/my-test-realm/protocol/openid-connect/token"
 
 host:
   key: "/keys/dummy-host-key.pub"

@@ -1,4 +1,4 @@
-OAUTH_URL: http://sso:8090
+OAUTH_URL: http://sso.localhost:8090
 OAUTH_REALM: my-test-realm
 
 DB_HOST: db

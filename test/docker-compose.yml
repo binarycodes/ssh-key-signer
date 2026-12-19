@@ -55,7 +55,11 @@ services:
       retries: 15
     command: --verbose start-dev --health-enabled=true --import-realm
     networks:
-      - keyserver
+      keyserver:
+        # Browsers resolve *.localhost to loopback, containers resolve it through this alias:
+        # both log in under the same issuer the server validates against.
+        aliases:
+          - sso.localhost
   sso-init:
     image: node:latest
     depends_on:
@@ -89,7 +93,7 @@ services:
       retries: 30
     networks:
       - keyserver
-  # Runs the locally built CLI inside the network: the token issuer must be the same URL the server validates against.
+  # Runs the locally built CLI inside the network: a Linux binary, and the server address resolves here.
   client:
     profiles: [client]
     build: ./client

@@ -66,13 +66,8 @@ host() {
 }
 
 # Interactive: open the printed device URL as-is and log in as binarycodes/binarycodes.
-# Keycloak takes the token issuer from the browser login URL, so the browser must also reach it as sso:8090.
 user() {
     local bin cert=/keys/test-user-key-cert.pub
-    if command -v getent >/dev/null && ! getent hosts sso >/dev/null; then
-        echo "add '127.0.0.1 sso' to /etc/hosts first" >&2
-        exit 1
-    fi
     bin="$(client_bin)"
     rm -f "$TEST_DIR/keys/test-user-key-cert.pub"
     run_client -it client sh -euc "

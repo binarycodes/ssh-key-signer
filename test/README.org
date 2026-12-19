@@ -17,11 +17,12 @@ Runs the locally built server image and the locally built CLI against Postgres a
 ./run.sh down     # stop the stack and remove its volumes
 #+end_src
 
+- Keycloak is reached as =sso.localhost:8090= from both the browser and the containers
+  - Keycloak takes the token issuer from the login URL, and the server only accepts =http://sso.localhost:8090/realms/my-test-realm=
+  - browsers resolve =*.localhost= to loopback; Chrome and Firefox do, Safari may not
 - The CLI runs in the =client= container on the compose network, not on the host
-  - Keycloak sets the token issuer from the URL it is called by, and the server only accepts =http://sso:8090/realms/my-test-realm=
   - =../go-ssh-keysign/bin= is mounted, so rebuilding the CLI needs no image rebuild
-- =user= needs =127.0.0.1 sso= in =/etc/hosts=: Keycloak takes the issuer from the browser login URL, so the browser must use =sso:8090= too
-  - open the printed device URL as-is, log in as =binarycodes= / =binarycodes=
+- =user= prints a device URL: open it as-is, log in as =binarycodes= / =binarycodes=
 - Generated keys and certificates stay in =ca/= and =keys/= and are git-ignored
 
 ** Settings

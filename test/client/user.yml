@@ -4,8 +4,8 @@ log-dest: "stderr"
 ca-server-url: "http://ssh-keysigner-server:8088"
 client-id: "my-test-client"
 client-secret: "UTRtYkyYN1nbgdPPbBru1FDVsE8ye5JE"
-device-flow-url: "http://sso:8090/realms/my-test-realm/protocol/openid-connect/auth/device"
-token-poll-url: "http://sso:8090/realms/my-test-realm/protocol/openid-connect/token"
+device-flow-url: "http://sso.localhost:8090/realms/my-test-realm/protocol/openid-connect/auth/device"
+token-poll-url: "http://sso.localhost:8090/realms/my-test-realm/protocol/openid-connect/token"
 
 user:
   key: "/keys/test-user-key.pub"
