@@ -2,6 +2,8 @@ module binarycodes/ssh-keysign
 
 go 1.27.0
 
+toolchain go1.27.5
+
 require (
 	github.com/mdp/qrterminal/v3 v3.2.1
 	github.com/mitchellh/mapstructure v1.5.0
