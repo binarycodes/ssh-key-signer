@@ -101,6 +101,7 @@ jobs:
           cp go-ssh-keysign/bin/ssh-keysign-* dist/
           nfpm pkg --packager archlinux --config nfpm.yaml --target dist/
           nfpm pkg --packager deb --config nfpm.yaml --target dist/
+          nfpm pkg --packager rpm --config nfpm.yaml --target dist/
 
           test -n "$GPG_PRIVATE_KEY" || { echo "::error::Secret GPG_PRIVATE_KEY is not set." >&2; exit 1; }
           printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
