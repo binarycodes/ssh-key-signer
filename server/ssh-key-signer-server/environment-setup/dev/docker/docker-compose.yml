@@ -9,7 +9,7 @@ volumes:
 
 services:
   db:
-    image: postgres:17.12-alpine
+    image: postgres:19.0-alpine
     ports:
       - 5432:5432
     volumes:
