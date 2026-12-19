@@ -16,17 +16,17 @@ jobs:
   renovate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # The App, not GITHUB_TOKEN: Renovate's PRs must start CI, and it edits workflow files.
       - name: mint a token for the App
         id: app
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ secrets.CLOUDYHOME_BOT_CLIENT_ID }}
           private-key: ${{ secrets.CLOUDYHOME_BOT_PRIVATE_KEY }}
 
-      - uses: renovatebot/github-action@v48
+      - uses: renovatebot/github-action@cd01a7e29b5091242878d716318b19d554f7ee30 # v48.0.3
         with:
           token: ${{ steps.app.outputs.token }}
         env:
