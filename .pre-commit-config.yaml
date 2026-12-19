@@ -5,6 +5,6 @@ repos:
     hooks:
       - id: commit-msg
         name: commit message conventions
-        entry: .githooks/commit-msg
+        entry: tools/commit-msg
         language: script
         stages: [commit-msg]
