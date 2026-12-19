@@ -76,11 +76,29 @@ services:
         condition: service_healthy
       sso-init:
         condition: service_completed_successfully
-    image: binarycodes/ssh-key-signer:latest
+    image: ${SERVER_IMAGE:-ssh-key-signer-server:local}
     ports:
       - "8088:8088/tcp"
     volumes:
       - ./application-prod.yml:/app/application-prod.yml
       - ./ca:/app/ca
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8088/actuator/health/readiness"]
+      interval: 5s
+      timeout: 2s
+      retries: 30
+    networks:
+      - keyserver
+  # Runs the locally built CLI inside the network: the token issuer must be the same URL the server validates against.
+  client:
+    profiles: [client]
+    build: ./client
+    depends_on:
+      ssh-keysigner-server:
+        condition: service_healthy
+    volumes:
+      - ../go-ssh-keysign/bin:/opt/ssh-keysign:ro
+      - ./client:/config:ro
+      - ./keys:/keys
     networks:
       - keyserver

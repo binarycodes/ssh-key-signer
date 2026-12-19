@@ -1,0 +1,34 @@
+* End-to-end test stack
+
+Runs the locally built server image and the locally built CLI against Postgres and Keycloak.
+
+** Requirements
+- docker with compose (or podman, see below)
+- go, make, file, ssh-keygen
+- JDK 25 and maven
+
+** Usage
+#+begin_src sh
+./run.sh          # build, start the stack, sign a host key and check the certificate
+./run.sh build    # CA and test keys, CLI for linux/<go arch>, server jar and image ssh-key-signer-server:local
+./run.sh up       # start the stack, wait until the server is healthy
+./run.sh host     # sign keys/dummy-host-key.pub with client credentials
+./run.sh user     # sign keys/test-user-key.pub with the device flow (interactive)
+./run.sh down     # stop the stack and remove its volumes
+#+end_src
+
+- The CLI runs in the =client= container on the compose network, not on the host
+  - Keycloak sets the token issuer from the URL it is called by, and the server only accepts =http://sso:8090/realms/my-test-realm=
+  - =../go-ssh-keysign/bin= is mounted, so rebuilding the CLI needs no image rebuild
+- =user= prints a device URL on =sso:8090=: open it with =localhost:8090= instead, log in as =binarycodes= / =binarycodes=
+- Generated keys and certificates stay in =ca/= and =keys/= and are git-ignored
+
+** Settings
+| Variable       | Default                       | Purpose                                     |
+|----------------+-------------------------------+---------------------------------------------|
+| =ENGINE=       | =docker=                      | builds the server image                     |
+| =COMPOSE=      | =$ENGINE compose=             | runs the stack                              |
+| =SERVER_IMAGE= | =ssh-key-signer-server:local= | tag the server image is built as and run from |
+| =GO_ARCH=      | =go env GOARCH=               | architecture of the container engine        |
+
+For podman: =ENGINE=podman ./run.sh=.
