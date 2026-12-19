@@ -1,7 +1,6 @@
 node_modules
 HELP.md
 target/
-!.mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/
 !**/src/test/**/target/
 
@@ -30,8 +29,3 @@ target/
 *.pub
 *.log
 *ca_key*
-
-### generated files
-*.generated.*
-src/main/frontend/generated/
-src/main/bundles/prod.bundle
