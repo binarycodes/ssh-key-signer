@@ -48,6 +48,7 @@ A release is one label and two reviews. Nothing is run locally, and nothing is p
 ## When something goes wrong
 
 - **Merged without the label, or Prepare release refused**: fix the cause on `main`, then run **Prepare release** from the Actions tab with the bump and the summary as inputs.
+  - The `summary` input is a single line: the paragraph alone, without the `## Release summary` heading.
 - **A wrong release PR**: close it and delete its branch. `main` is untouched.
 - **The release PR merged but was not tagged**: fix the cause on `main`, then run **Tag release** from the Actions tab; it tags `main`'s tip.
 - **Release failed before publishing**: delete the tag (`git push --delete origin vX.Y.Z`), fix the cause on `main`, and run **Tag release** again.
