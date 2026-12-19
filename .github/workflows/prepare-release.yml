@@ -10,6 +10,10 @@ on:
         description: "major, minor, patch, or an explicit X.Y.Z; empty for the bump the commits imply"
         required: false
         type: string
+      summary:
+        description: "Release summary: the paragraph that opens the release notes"
+        required: true
+        type: string
 
 concurrency:
   group: prepare-release
@@ -65,6 +69,22 @@ jobs:
             esac
           fi
           echo "bump=$bump" >> "$GITHUB_OUTPUT"
+
+      - name: read the release summary
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+          INPUT: ${{ inputs.summary }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            summary="$INPUT"
+          else
+            summary="$(tr -d '\r' <<< "$BODY" \
+              | awk 'tolower($0) ~ /^##[[:space:]]+release summary[[:space:]]*$/ {p=1; next} /^##[[:space:]]/ {p=0} p')"
+          fi
+          summary="$(sed -e '/./,$!d' <<< "$summary" | sed -e ':a' -e '/^\n*$/{$d;N;ba' -e '}')"
+          [ -n "$summary" ] \
+            || refuse "No release summary: add a '## Release summary' section to the description of the PR labelled prepare-release."
+          printf '%s\n' "$summary" > "$RUNNER_TEMP/summary.md"
 
       - name: checkout main
         uses: actions/checkout@v7
@@ -168,8 +188,9 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          git cliff --unreleased --tag "v$VERSION" --prepend CHANGELOG.md
-          git cliff --unreleased --tag "v$VERSION" --strip all > "$RUNNER_TEMP/notes.md"
+          summary="$(cat "$RUNNER_TEMP/summary.md")"
+          git cliff --unreleased --tag "v$VERSION" --with-tag-message "$summary" --prepend CHANGELOG.md
+          git cliff --unreleased --tag "v$VERSION" --with-tag-message "$summary" --strip all > "$RUNNER_TEMP/notes.md"
           [ -s "$RUNNER_TEMP/notes.md" ] || refuse "git-cliff wrote no changelog entry for $VERSION."
 
       - name: commit, push and open the release pull request
