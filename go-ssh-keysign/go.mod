@@ -5,7 +5,6 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	github.com/mdp/qrterminal/v3 v3.2.1
 	github.com/mdp/qrterminal/v4 v4.0.0
 	github.com/mitchellh/mapstructure v1.5.0
 	github.com/spf13/cobra v1.10.2
