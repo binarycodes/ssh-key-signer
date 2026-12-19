@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-end test of the local server image and local Go build. Usage: ./run.sh [build|up|host|user|down|all]
+# End-to-end test of the local server image and local Go build. Usage: ./run.sh [build|host|user|down|all]
 set -euo pipefail
 
 TEST_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -47,10 +47,6 @@ build() {
         "$SERVER_DIR/$SERVER_MODULE"
 }
 
-up() {
-    compose up -d --wait ssh-keysigner-server
-}
-
 host() {
     local bin cert=/keys/dummy-host-key-cert.pub
     bin="$(client_bin)"
@@ -84,8 +80,16 @@ down() {
     compose down -v --remove-orphans
 }
 
+# A fresh stack per run: a running server keeps config it read at startup. compose run starts the dependencies.
+with_stack() {
+    down
+    trap down EXIT
+    "$@"
+}
+
 case "${1:-all}" in
-    build|up|host|user|down) "$1" ;;
-    all) build; up; host ;;
-    *) echo "usage: $0 [build|up|host|user|down|all]" >&2; exit 2 ;;
+    build|down) "$1" ;;
+    host|user) with_stack "$1" ;;
+    all) build; with_stack host ;;
+    *) echo "usage: $0 [build|host|user|down|all]" >&2; exit 2 ;;
 esac

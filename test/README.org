@@ -9,13 +9,14 @@ Runs the locally built server image and the locally built CLI against Postgres a
 
 ** Usage
 #+begin_src sh
-./run.sh          # build, start the stack, sign a host key and check the certificate
+./run.sh          # build, then host
 ./run.sh build    # CA and test keys, CLI for linux/<go arch>, server jar and image ssh-key-signer-server:local
-./run.sh up       # start the stack, wait until the server is healthy
 ./run.sh host     # sign keys/dummy-host-key.pub with client credentials
 ./run.sh user     # sign keys/test-user-key.pub with the device flow (interactive)
-./run.sh down     # stop the stack and remove its volumes
+./run.sh down     # remove a stack left behind by a killed run
 #+end_src
+
+- =host= and =user= start a fresh stack and remove it, volumes included, when they exit
 
 - Keycloak is reached as =sso.localhost:8090= from both the browser and the containers
   - Keycloak takes the token issuer from the login URL, and the server only accepts =http://sso.localhost:8090/realms/my-test-realm=
