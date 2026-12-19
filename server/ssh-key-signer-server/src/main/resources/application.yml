@@ -24,17 +24,6 @@ spring:
       resourceserver:
         jwt:
           issuer-uri: ${OAUTH_URL}/realms/${OAUTH_REALM}
-      client:
-        registration:
-          app:
-            provider: app
-            client-id: ${OAUTH_CLIENT}
-            client-secret: ${OAUTH_CLIENT_SECRET}
-            authorization-grant-type: authorization_code
-            scope: openid,profile,email
-        provider:
-          app:
-            issuer-uri: ${OAUTH_URL}/realms/${OAUTH_REALM}
   servlet:
     multipart:
       enabled: true

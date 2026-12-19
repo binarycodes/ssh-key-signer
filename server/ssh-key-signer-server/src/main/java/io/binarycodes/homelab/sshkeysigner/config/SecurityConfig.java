@@ -1,18 +1,15 @@
 package io.binarycodes.homelab.sshkeysigner.config;
 
-import com.vaadin.flow.spring.security.VaadinAwareSecurityContextHolderStrategyConfiguration;
-import com.vaadin.flow.spring.security.VaadinSecurityConfigurer;
-import com.vaadin.hilla.route.RouteUtil;
 import org.jspecify.annotations.NonNull;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Import;
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
-import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -24,28 +21,18 @@ import java.util.Collection;
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity
-@Import(VaadinAwareSecurityContextHolderStrategyConfiguration.class)
 public class SecurityConfig {
-
-    private final RouteUtil routeUtil;
-
-    public SecurityConfig(final RouteUtil routeUtil) {
-        this.routeUtil = routeUtil;
-    }
 
     @Bean
     SecurityFilterChain securityFilterChain(final HttpSecurity http) throws Exception {
         return http.authorizeHttpRequests(registry -> {
                     registry.requestMatchers("/actuator/health/**").permitAll();
-                    registry.requestMatchers(routeUtil::isRouteAllowed).authenticated();
+                    registry.anyRequest().authenticated();
                 })
-                .oauth2Login(Customizer.withDefaults())
                 .oauth2ResourceServer(resourceServerConfigurer -> resourceServerConfigurer.jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter())))
-                .csrf(config -> {
-                    config.ignoringRequestMatchers("/rest/key/**");
-                })
-                .with(VaadinSecurityConfigurer.vaadin(), configurer -> {
-                })
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                // bearer-token only, no session or cookies to forge requests with
+                .csrf(AbstractHttpConfigurer::disable)
                 .build();
     }
 
