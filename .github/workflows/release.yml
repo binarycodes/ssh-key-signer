@@ -90,7 +90,7 @@ jobs:
         run: |
           echo 'deb [trusted=yes] https://repo.goreleaser.com/apt/ /' | sudo tee /etc/apt/sources.list.d/goreleaser.list
           sudo apt-get update
-          sudo apt-get install -y nfpm
+          sudo apt-get install -y nfpm rpm
 
       - name: package and sign
         env:
@@ -101,12 +101,24 @@ jobs:
           cp go-ssh-keysign/bin/ssh-keysign-* dist/
           nfpm pkg --packager archlinux --config nfpm.yaml --target dist/
           nfpm pkg --packager deb --config nfpm.yaml --target dist/
+          nfpm pkg --packager rpm --config nfpm.yaml --target dist/
 
           test -n "$GPG_PRIVATE_KEY" || { echo "::error::Secret GPG_PRIVATE_KEY is not set." >&2; exit 1; }
           printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
           fpr="$(gpg --batch --list-secret-keys --with-colons | awk -F: '$1=="fpr"{print $10; exit}')"
           gpg --batch --yes --local-user "$fpr" --pinentry-mode loopback --passphrase "$GPG_PASSPHRASE" \
             --detach-sign dist/*.pkg.tar.zst
+
+          # No passphrase here: rpm expands % and popt splits quotes in macro arguments, so the
+          # passphrase comes from gpg-agent's cache, filled by the loopback signature above.
+          rpmsign --addsign --define "_gpg_name $fpr" dist/*.rpm
+
+          gpg --batch --armor --export "$fpr" > "$RUNNER_TEMP/signing-key.asc"
+          rpm --dbpath "$RUNNER_TEMP/rpmdb" --initdb
+          rpm --dbpath "$RUNNER_TEMP/rpmdb" --import "$RUNNER_TEMP/signing-key.asc"
+          # --checksig exits 0 on an unsigned package, so look for the signature itself.
+          rpm --dbpath "$RUNNER_TEMP/rpmdb" --checksig dist/*.rpm | tee /dev/stderr | grep -q 'signatures OK' \
+            || { echo "::error::The rpm package is not signed with the release key." >&2; exit 1; }
           ls -l dist
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -13,6 +13,9 @@ archlinux:
   packager: Sujoy Das <me@binarycodes.io>
   pkgbase: ssh-keysign
 
+rpm:
+  packager: Sujoy Das <me@binarycodes.io>
+
 contents:
   - src: ./go-ssh-keysign/bin/ssh-keysign-linux-amd64
     dst: /usr/bin/ssh-keysign
