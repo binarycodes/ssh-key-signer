@@ -36,11 +36,6 @@ logging:
     io:
       binarycodes: error
 
-vaadin:
-  allowed-packages: io.binarycodes.homelab.sshkeysigner, com.vaadin
-  exclude-urls: /rest/**
-  launch-browser: false
-
 management:
   endpoints:
     web:

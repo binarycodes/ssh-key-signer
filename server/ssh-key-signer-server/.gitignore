@@ -29,8 +29,3 @@ target/
 *.pub
 *.log
 *ca_key*
-
-### generated files
-*.generated.*
-src/main/frontend/generated/
-src/main/bundles/prod.bundle
