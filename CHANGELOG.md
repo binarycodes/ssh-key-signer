@@ -2,7 +2,7 @@
 
 ## [0.1.0] - 2026-12-19
 
-## Release summary  The server drops its placeholder Vaadin web UI and now runs on Spring Boot 4 and Java 25, so the server image is much smaller and has no frontend to build. The CLI is built with Go 1.27.5 and prints the device-flow login QR code with qrterminal v4. Releases now go through a labelled, reviewed flow and ship GPG-signed packages and a cosign-signed multi-arch image. An end-to-end test stack runs signing against the local server image and CLI build.
+The server drops its placeholder Vaadin web UI and now runs on Spring Boot 4 and Java 25, so the server image is much smaller and has no frontend to build. The CLI is built with Go 1.27.5 and prints the device-flow login QR code with qrterminal v4. Releases now go through a labelled, reviewed flow and ship GPG-signed packages and a cosign-signed multi-arch image. An end-to-end test stack runs signing against the local server image and CLI build.
 
 ### Fixes
 
