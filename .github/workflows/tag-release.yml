@@ -1,0 +1,118 @@
+name: Tag release
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: tag-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  tag:
+    name: Tag the release commit
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (github.event.pull_request.merged == true
+          && contains(format(' {0} ', join(github.event.pull_request.labels.*.name, ' ')), ' release-'))
+    runs-on: ubuntu-latest
+    steps:
+      - name: read the version from the release label
+        id: label
+        if: github.event_name == 'pull_request'
+        env:
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
+        run: |
+          matches="$(tr ' ' '\n' <<< "$LABELS" | grep -E '^release-[0-9]+\.[0-9]+\.[0-9]+$' || true)"
+          case "$(wc -w <<< "$matches")" in
+            1) echo "version=${matches#release-}" >> "$GITHUB_OUTPUT" ;;
+            0) echo "::error::No label release-X.Y.Z; the labels are: $LABELS" >&2; exit 1 ;;
+            *) echo "::error::More than one release label: $(tr '\n' ' ' <<< "$matches")" >&2; exit 1 ;;
+          esac
+
+      # The App, not GITHUB_TOKEN: a tag pushed with GITHUB_TOKEN would start no Release run.
+      - name: mint a token for the App
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.CLOUDYHOME_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.CLOUDYHOME_BOT_PRIVATE_KEY }}
+
+      - name: checkout the merge commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha || 'main' }}
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+
+      - name: set the App as the git identity
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          id="$(gh api "/users/${SLUG}[bot]" --jq .id)"
+          git config user.name "${SLUG}[bot]"
+          git config user.email "${id}+${SLUG}[bot]@users.noreply.github.com"
+
+      - uses: actions/setup-java@v6
+        with:
+          java-version: '21'
+          distribution: temurin
+          cache: maven
+
+      - name: check the versions agree
+        id: version
+        env:
+          LABEL: ${{ steps.label.outputs.version }}
+        run: |
+          pom="$(mvn -f server/pom.xml help:evaluate -Dexpression=project.version -q -DforceStdout)"
+          nfpm="$(sed -nE 's/^version:[[:space:]]*//p' nfpm.yaml | head -1)"
+          grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' <<< "$pom" \
+            || { echo "::error::server/pom.xml's version '$pom' is not plain X.Y.Z." >&2; exit 1; }
+          if [ "$nfpm" != "$pom" ]; then
+            echo "::error::nfpm.yaml says $nfpm, server/pom.xml says $pom." >&2
+            exit 1
+          fi
+          if [ -n "$LABEL" ] && [ "$LABEL" != "$pom" ]; then
+            echo "::error::Label release-$LABEL, but server/pom.xml says $pom." >&2
+            exit 1
+          fi
+          echo "version=$pom" >> "$GITHUB_OUTPUT"
+
+      - name: check the tag does not exist
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [ -n "$(git ls-remote --tags origin "refs/tags/v$VERSION")" ]; then
+            echo "::error::Tag v$VERSION already exists." >&2
+            exit 1
+          fi
+
+      - name: tag and push
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git tag -a "v$VERSION" -m "release version v$VERSION"
+          git push origin "v$VERSION"
+          echo "Tagged \`v$VERSION\` at \`$(git rev-parse HEAD)\`." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: report on the release pull request
+        if: always() && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          VERSION: ${{ steps.version.outputs.version }}
+          OUTCOME: ${{ job.status }}
+        run: |
+          repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          if [ "$OUTCOME" = success ]; then
+            body="Tagged \`v$VERSION\`. Approve the publish on the Release run: $repo/actions/workflows/release.yml"
+          else
+            body="Tag release did not tag this merge: $repo/actions/runs/$GITHUB_RUN_ID. Once fixed on \`main\`, run Tag release from the Actions tab."
+          fi
+          gh pr comment "$NUMBER" --repo "$GITHUB_REPOSITORY" --body "$body"
