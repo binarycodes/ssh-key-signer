@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-end test of the local server image and local Go build. Usage: ./run.sh [build|host|user|down|all]
+# End-to-end test of the local server image and local Go build. Usage: ./run.sh [build|host|user|down], default host
 set -euo pipefail
 
 TEST_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -87,9 +87,9 @@ with_stack() {
     "$@"
 }
 
-case "${1:-all}" in
+case "${1:-host}" in
     build|down) "$1" ;;
-    host|user) with_stack "$1" ;;
-    all) build; with_stack host ;;
-    *) echo "usage: $0 [build|host|user|down|all]" >&2; exit 2 ;;
+    # Always build first, so a run never tests stale code.
+    host|user) build; with_stack "$1" ;;
+    *) echo "usage: $0 [build|host|user|down]" >&2; exit 2 ;;
 esac

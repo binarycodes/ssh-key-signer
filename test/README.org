@@ -9,10 +9,10 @@ Runs the locally built server image and the locally built CLI against Postgres a
 
 ** Usage
 #+begin_src sh
-./run.sh          # build, then host
+./run.sh          # same as host
 ./run.sh build    # CA and test keys, CLI for linux/<go arch>, server jar and image ssh-key-signer-server:local
-./run.sh host     # sign keys/dummy-host-key.pub with client credentials
-./run.sh user     # sign keys/test-user-key.pub with the device flow (interactive)
+./run.sh host     # build, sign keys/dummy-host-key.pub with client credentials
+./run.sh user     # build, sign keys/test-user-key.pub with the device flow (interactive)
 ./run.sh down     # remove a stack left behind by a killed run
 #+end_src
 
