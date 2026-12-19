@@ -101,7 +101,13 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          git tag -a "v$VERSION" -m "release version v$VERSION"
+          # The summary is the text between the version heading and its first ### group.
+          {
+            echo "release version v$VERSION"
+            echo
+            awk -v v="$VERSION" 'index($0, "## [" v "]") == 1 {p=1; next} /^##/ {p=0} p' CHANGELOG.md
+          } > "$RUNNER_TEMP/tag-message.md"
+          git tag -a "v$VERSION" --cleanup=whitespace -F "$RUNNER_TEMP/tag-message.md"
           git push origin "v$VERSION"
           echo "Tagged \`v$VERSION\` at \`$(git rev-parse HEAD)\`." >> "$GITHUB_STEP_SUMMARY"
 
