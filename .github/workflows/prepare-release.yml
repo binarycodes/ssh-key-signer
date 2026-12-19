@@ -1,0 +1,178 @@
+name: Prepare release
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "major, minor, patch, or an explicit X.Y.Z; empty for patch"
+        required: false
+        type: string
+
+concurrency:
+  group: prepare-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Prepare the release pull request
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (github.event.pull_request.merged == true
+          && contains(format(' {0} ', join(github.event.pull_request.labels.*.name, ' ')), ' prepare-release'))
+    runs-on: ubuntu-latest
+    steps:
+      # The App, not GITHUB_TOKEN: a PR opened with GITHUB_TOKEN would start no CI run.
+      - name: mint a token for the App
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.CLOUDYHOME_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.CLOUDYHOME_BOT_PRIVATE_KEY }}
+
+      - name: provide the refuse command
+        run: |
+          cat > "$RUNNER_TEMP/refuse" <<'EOF'
+          printf '%s\n' "$@" | tee -a "$RUNNER_TEMP/refusal.md" >&2
+          echo "::error::$1"
+          exit 1
+          EOF
+          chmod +x "$RUNNER_TEMP/refuse"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: read the bump from the label
+        id: bump
+        env:
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
+          INPUT: ${{ inputs.bump }}
+        run: |
+          shape='(major|minor|patch|[0-9]+\.[0-9]+\.[0-9]+)'
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            grep -qE "^$shape?\$" <<< "$INPUT" \
+              || refuse "The bump input is '$INPUT'; it must be major, minor, patch, X.Y.Z or empty."
+            bump="$INPUT"
+          else
+            matches="$(tr ' ' '\n' <<< "$LABELS" | grep -E "^prepare-release(-$shape)?\$" || true)"
+            case "$(wc -w <<< "$matches")" in
+              1) bump="${matches#prepare-release}"; bump="${bump#-}" ;;
+              0) refuse "No label prepare-release or prepare-release-<major|minor|patch|X.Y.Z>; the labels are: $LABELS" ;;
+              *) refuse "More than one prepare-release label: $(tr '\n' ' ' <<< "$matches")" ;;
+            esac
+          fi
+          echo "bump=${bump:-patch}" >> "$GITHUB_OUTPUT"
+
+      - name: checkout main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+
+      - name: set the App as the git identity
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          id="$(gh api "/users/${SLUG}[bot]" --jq .id)"
+          git config user.name "${SLUG}[bot]"
+          git config user.email "${id}+${SLUG}[bot]@users.noreply.github.com"
+
+      - uses: actions/setup-java@v6
+        with:
+          java-version: '21'
+          distribution: temurin
+          cache: maven
+
+      - name: resolve the version
+        id: version
+        env:
+          BUMP: ${{ steps.bump.outputs.bump }}
+        run: |
+          current="$(mvn -f server/pom.xml help:evaluate -Dexpression=project.version -q -DforceStdout)"
+          grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' <<< "$current" \
+            || refuse "server/pom.xml's version '$current' is not plain X.Y.Z."
+          IFS=. read -r major minor patch <<< "$current"
+          case "$BUMP" in
+            major) new="$((major + 1)).0.0" ;;
+            minor) new="$major.$((minor + 1)).0" ;;
+            patch) new="$major.$minor.$((patch + 1))" ;;
+            *)
+              new="$BUMP"
+              if [ "$new" = "$current" ] \
+                 || [ "$(printf '%s\n%s\n' "$current" "$new" | sort -V | tail -1)" != "$new" ]; then
+                refuse "$new is not above the current version $current."
+              fi
+              ;;
+          esac
+          echo "Releasing $new after $current."
+          echo "version=$new" >> "$GITHUB_OUTPUT"
+
+      - name: check the release branch and tag do not exist
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [ -n "$(git ls-remote --heads origin "refs/heads/release/$VERSION")" ]; then
+            refuse "Branch release/$VERSION already exists; a release PR for it is open or was abandoned without deleting the branch."
+          fi
+          if [ -n "$(git ls-remote --tags origin "refs/tags/v$VERSION")" ]; then
+            refuse "Tag v$VERSION already exists."
+          fi
+
+      - name: bump the version
+        working-directory: server
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git switch -c "release/$VERSION"
+          mvn versions:set -DnewVersion="$VERSION" -DprocessAllModules --batch-mode -q
+          mvn versions:set-property -Dproperty=ssh-signer-common-lib.version -DnewVersion="$VERSION" --batch-mode -q
+          mvn versions:commit -DprocessAllModules --batch-mode -q
+          sed -i -E "s/^version: [0-9]+\.[0-9]+\.[0-9]+$/version: $VERSION/" ../nfpm.yaml
+          grep -qx "version: $VERSION" ../nfpm.yaml || refuse "Could not set version: $VERSION in nfpm.yaml."
+          mvn validate --batch-mode -q
+
+      - name: commit, push and open the release pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          ORIGIN: >-
+            ${{ github.event_name == 'pull_request'
+                && format('Prepared from #{0}.', github.event.pull_request.number)
+                || 'Prepared by a dispatch of Prepare release.' }}
+        run: |
+          git add server nfpm.yaml
+          git commit -m "chore(release): $VERSION"
+          git push -u origin "release/$VERSION"
+          gh label create "release-$VERSION" --force --color 0e8a16 \
+            --description "Merging this pull request tags v$VERSION"
+          url="$(gh pr create --base main --head "release/$VERSION" \
+            --title "chore(release): $VERSION" \
+            --body "$ORIGIN Merging this pull request tags \`v$VERSION\`, which starts the Release run." \
+            --label "release-$VERSION")"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "Release pull request for $VERSION: $url" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: report on the labelled pull request
+        if: always() && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          ORIGIN: ${{ github.event.pull_request.number }}
+          URL: ${{ steps.pr.outputs.url }}
+          OUTCOME: ${{ job.status }}
+        run: |
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          if [ "$OUTCOME" = success ]; then
+            body="Release pull request: $URL"
+          elif [ -s "$RUNNER_TEMP/refusal.md" ]; then
+            body="$(printf 'Prepare release refused:\n\n%s\n\nFix it on `main`, then run Prepare release from the Actions tab. Run: %s' \
+              "$(sed 's/^/> /' "$RUNNER_TEMP/refusal.md")" "$run_url")"
+          else
+            body="Prepare release failed; see $run_url. Once fixed, run Prepare release from the Actions tab."
+          fi
+          gh pr comment "$ORIGIN" --repo "$GITHUB_REPOSITORY" --body "$body"
