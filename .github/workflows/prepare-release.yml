@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       bump:
-        description: "major, minor, patch, or an explicit X.Y.Z; empty for patch"
+        description: "major, minor, patch, or an explicit X.Y.Z; empty for the bump the commits imply"
         required: false
         type: string
 
@@ -64,7 +64,7 @@ jobs:
               *) refuse "More than one prepare-release label: $(tr '\n' ' ' <<< "$matches")" ;;
             esac
           fi
-          echo "bump=${bump:-patch}" >> "$GITHUB_OUTPUT"
+          echo "bump=$bump" >> "$GITHUB_OUTPUT"
 
       - name: checkout main
         uses: actions/checkout@v7
@@ -88,6 +88,9 @@ jobs:
           distribution: temurin
           cache: maven
 
+      - name: install git-cliff
+        run: pip install --quiet git-cliff==2.14.2
+
       - name: resolve the version
         id: version
         env:
@@ -97,19 +100,44 @@ jobs:
           grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' <<< "$current" \
             || refuse "server/pom.xml's version '$current' is not plain X.Y.Z."
           IFS=. read -r major minor patch <<< "$current"
+
+          # Which component moved from current to $1: major, minor or patch.
+          bump_of() {
+            IFS=. read -r a b _ <<< "$1"
+            if [ "$a" != "$major" ]; then echo major
+            elif [ "$b" != "$minor" ]; then echo minor
+            else echo patch
+            fi
+          }
+          rank() { case "$1" in major) echo 3 ;; minor) echo 2 ;; patch) echo 1 ;; esac; }
+
+          implied_version="$(git cliff --bumped-version 2>/dev/null)"
+          implied_version="${implied_version#v}"
+          [ "$implied_version" != "$current" ] || refuse "No commit since v$current to release."
+          implied="$(bump_of "$implied_version")"
+          echo "The commits since v$current imply a $implied bump."
+
           case "$BUMP" in
-            major) new="$((major + 1)).0.0" ;;
-            minor) new="$major.$((minor + 1)).0" ;;
-            patch) new="$major.$minor.$((patch + 1))" ;;
+            '') bump="$implied" ;;
+            major|minor|patch) bump="$BUMP" ;;
             *)
               new="$BUMP"
               if [ "$new" = "$current" ] \
                  || [ "$(printf '%s\n%s\n' "$current" "$new" | sort -V | tail -1)" != "$new" ]; then
                 refuse "$new is not above the current version $current."
               fi
+              bump="$(bump_of "$new")"
               ;;
           esac
-          echo "Releasing $new after $current."
+          if [ "$(rank "$bump")" -lt "$(rank "$implied")" ]; then
+            refuse "The commits since v$current call for a $implied bump, not $bump."
+          fi
+          case "$bump" in
+            major) new="${new:-$((major + 1)).0.0}" ;;
+            minor) new="${new:-$major.$((minor + 1)).0}" ;;
+            patch) new="${new:-$major.$minor.$((patch + 1))}" ;;
+          esac
+          echo "Releasing $new after $current: a $bump bump."
           echo "version=$new" >> "$GITHUB_OUTPUT"
 
       - name: check the release branch and tag do not exist
@@ -136,6 +164,14 @@ jobs:
           grep -qx "version: $VERSION" ../nfpm.yaml || refuse "Could not set version: $VERSION in nfpm.yaml."
           mvn validate --batch-mode -q
 
+      - name: update the changelog
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git cliff --unreleased --tag "v$VERSION" --prepend CHANGELOG.md
+          git cliff --unreleased --tag "v$VERSION" --strip all > "$RUNNER_TEMP/notes.md"
+          [ -s "$RUNNER_TEMP/notes.md" ] || refuse "git-cliff wrote no changelog entry for $VERSION."
+
       - name: commit, push and open the release pull request
         id: pr
         env:
@@ -146,14 +182,20 @@ jobs:
                 && format('Prepared from #{0}.', github.event.pull_request.number)
                 || 'Prepared by a dispatch of Prepare release.' }}
         run: |
-          git add server nfpm.yaml
+          git add server nfpm.yaml CHANGELOG.md
           git commit -m "chore(release): $VERSION"
           git push -u origin "release/$VERSION"
           gh label create "release-$VERSION" --force --color 0e8a16 \
             --description "Merging this pull request tags v$VERSION"
+          {
+            echo "$ORIGIN Merging this pull request tags \`v$VERSION\`, which starts the Release run."
+            echo "Edit \`CHANGELOG.md\` on this branch to change the release notes."
+            echo
+            cat "$RUNNER_TEMP/notes.md"
+          } > "$RUNNER_TEMP/body.md"
           url="$(gh pr create --base main --head "release/$VERSION" \
             --title "chore(release): $VERSION" \
-            --body "$ORIGIN Merging this pull request tags \`v$VERSION\`, which starts the Release run." \
+            --body-file "$RUNNER_TEMP/body.md" \
             --label "release-$VERSION")"
           echo "url=$url" >> "$GITHUB_OUTPUT"
           echo "Release pull request for $VERSION: $url" >> "$GITHUB_STEP_SUMMARY"
