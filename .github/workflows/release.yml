@@ -1,0 +1,184 @@
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  # From a branch this is a rehearsal: everything is built, nothing is published.
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify the release is coherent
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          java-version: '21'
+          distribution: temurin
+          cache: maven
+
+      - name: check the tag against server/pom.xml and nfpm.yaml
+        id: version
+        run: |
+          pom="$(mvn -f server/pom.xml help:evaluate -Dexpression=project.version -q -DforceStdout)"
+          nfpm="$(sed -nE 's/^version:[[:space:]]*//p' nfpm.yaml | head -1)"
+          if [ "$nfpm" != "$pom" ]; then
+            echo "::error::nfpm.yaml says $nfpm, server/pom.xml says $pom." >&2
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            if [ "${GITHUB_REF_NAME#v}" != "$pom" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME, but server/pom.xml says $pom." >&2
+              exit 1
+            fi
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            echo "## Approving publishes $pom" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "## Rehearsal of $pom from \`$GITHUB_REF_NAME\`: nothing is published" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "version=$pom" >> "$GITHUB_OUTPUT"
+
+  checks:
+    name: Checks
+    needs: verify
+    uses: ./.github/workflows/ci.yml
+
+  approve:
+    name: Approve the publish
+    needs: [verify, checks]
+    if: needs.verify.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - run: echo "Publishing ${{ needs.verify.outputs.version }} approved."
+
+  go:
+    name: Go packages
+    needs: [verify, checks, approve]
+    if: always() && needs.checks.result == 'success' && needs.approve.result != 'failure' && needs.approve.result != 'cancelled'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go-ssh-keysign/go.mod
+          cache-dependency-path: go-ssh-keysign/go.sum
+
+      - name: build
+        working-directory: go-ssh-keysign
+        run: make build VERSION="${{ needs.verify.outputs.version }}"
+
+      - name: install nfpm
+        run: |
+          echo 'deb [trusted=yes] https://repo.goreleaser.com/apt/ /' | sudo tee /etc/apt/sources.list.d/goreleaser.list
+          sudo apt-get update
+          sudo apt-get install -y nfpm
+
+      - name: package and sign
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          mkdir -p dist
+          cp go-ssh-keysign/bin/ssh-keysign-* dist/
+          nfpm pkg --packager archlinux --config nfpm.yaml --target dist/
+          nfpm pkg --packager deb --config nfpm.yaml --target dist/
+
+          test -n "$GPG_PRIVATE_KEY" || { echo "::error::Secret GPG_PRIVATE_KEY is not set." >&2; exit 1; }
+          printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
+          fpr="$(gpg --batch --list-secret-keys --with-colons | awk -F: '$1=="fpr"{print $10; exit}')"
+          gpg --batch --yes --local-user "$fpr" --pinentry-mode loopback --passphrase "$GPG_PASSPHRASE" \
+            --detach-sign dist/*.pkg.tar.zst
+          ls -l dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: go-packages
+          path: dist/*
+          retention-days: 5
+
+  docker:
+    name: Docker image
+    needs: [verify, checks, approve]
+    if: always() && needs.checks.result == 'success' && needs.approve.result != 'failure' && needs.approve.result != 'cancelled'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          java-version: '21'
+          distribution: temurin
+          cache: maven
+
+      - name: build the jar
+        working-directory: server
+        run: mvn package --batch-mode -Pproduction -DskipTests
+
+      - uses: docker/setup-qemu-action@v4
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: login to docker hub
+        if: needs.verify.outputs.release == 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: docker.io
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: build and push
+        working-directory: server/ssh-key-signer-server
+        env:
+          APP_VERSION: ${{ needs.verify.outputs.version }}
+          PUSH: ${{ needs.verify.outputs.release == 'true' && '--push' || '' }}
+        run: docker buildx bake $PUSH --metadata-file "$RUNNER_TEMP/bake.json"
+
+      - name: install cosign
+        if: needs.verify.outputs.release == 'true'
+        uses: sigstore/cosign-installer@v3.8.1
+
+      - name: sign the pushed image
+        if: needs.verify.outputs.release == 'true'
+        env:
+          COSIGN_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: |
+          digest="$(jq -r '.app["containerimage.digest"]' "$RUNNER_TEMP/bake.json")"
+          image="$(jq -r '.app["image.name"]' "$RUNNER_TEMP/bake.json" | cut -d, -f1 | cut -d: -f1)"
+          cosign sign --key env://COSIGN_KEY --yes "$image@$digest"
+          echo "Pushed and signed \`$image@$digest\`." >> "$GITHUB_STEP_SUMMARY"
+
+  github-release:
+    name: GitHub release
+    needs: [verify, go, docker]
+    if: needs.verify.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: go-packages
+          path: dist
+
+      - name: create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" --generate-notes dist/*
