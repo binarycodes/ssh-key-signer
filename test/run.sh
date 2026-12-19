@@ -26,9 +26,13 @@ client_bin() {
     echo "/opt/ssh-keysign/$name"
 }
 
-# Runs as root: ssh-keygen aborts for a uid without a passwd entry, so the host uid cannot be used directly.
+# Root, because ssh-keygen aborts for a uid without a passwd entry.
+# Keys are copied in, so the certificate dies with the container.
 run_client() {
-    compose run --rm "$@"
+    local script="$1"
+    shift
+    compose run --rm "$@" client sh -euc "mkdir /keys && cp /src/keys/* /keys/ && rm -f /keys/*-cert.pub
+$script"
 }
 
 build() {
@@ -50,10 +54,8 @@ build() {
 host() {
     local bin cert=/keys/dummy-host-key-cert.pub
     bin="$(client_bin)"
-    rm -f "$TEST_DIR/keys/dummy-host-key-cert.pub"
-    run_client client sh -euc "
+    run_client "
         $bin host -c /config/host.yml
-        chown $(id -u):$(id -g) $cert
         ssh-keygen -L -f $cert
         ssh-keygen -L -f $cert | grep -q 'host certificate'
         ssh-keygen -L -f $cert | grep -qx '[[:space:]]*my-test-client'
@@ -65,14 +67,12 @@ host() {
 user() {
     local bin cert=/keys/test-user-key-cert.pub
     bin="$(client_bin)"
-    rm -f "$TEST_DIR/keys/test-user-key-cert.pub"
-    run_client -it client sh -euc "
+    run_client "
         eval \"\$(ssh-agent -s)\" >/dev/null
         $bin user -c /config/user.yml
-        chown $(id -u):$(id -g) $cert
         ssh-keygen -L -f $cert
         ssh-keygen -L -f $cert | grep -q 'user certificate'
-    "
+    " -it
     echo "user signing OK"
 }
 

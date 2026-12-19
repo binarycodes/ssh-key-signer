@@ -4,16 +4,15 @@ networks:
   keyserver:
     driver: bridge
 
-volumes:
-  db_data:
-    
 services:
   db:
     image: postgres:17.4-alpine
     ports:
       - 5432:5432/tcp
+    # In memory: a test run leaves no volume behind.
+    tmpfs:
+      - /var/lib/postgresql/data
     volumes:
-      - db_data:/var/lib/postgresql/data
       - ./init_db/init.sql:/docker-entrypoint-initdb.d/init.sql
     environment:
       - POSTGRES_PASSWORD=root_pw
@@ -103,6 +102,6 @@ services:
     volumes:
       - ../go-ssh-keysign/bin:/opt/ssh-keysign:ro
       - ./client:/config:ro
-      - ./keys:/keys
+      - ./keys:/src/keys:ro
     networks:
       - keyserver

@@ -16,7 +16,9 @@ Runs the locally built server image and the locally built CLI against Postgres a
 ./run.sh down     # remove a stack left behind by a killed run
 #+end_src
 
-- =host= and =user= start a fresh stack and remove it, volumes included, when they exit
+- =host= and =user= leave nothing behind
+  - a fresh stack per run, removed on exit; Postgres keeps its data in memory
+  - certificates exist only in the client container and are printed with =ssh-keygen -L=
 
 - Keycloak is reached as =sso.localhost:8090= from both the browser and the containers
   - Keycloak takes the token issuer from the login URL, and the server only accepts =http://sso.localhost:8090/realms/my-test-realm=
@@ -24,7 +26,7 @@ Runs the locally built server image and the locally built CLI against Postgres a
 - The CLI runs in the =client= container on the compose network, not on the host
   - =../go-ssh-keysign/bin= is mounted, so rebuilding the CLI needs no image rebuild
 - =user= prints a device URL: open it as-is, log in as =binarycodes= / =binarycodes=
-- Generated keys and certificates stay in =ca/= and =keys/= and are git-ignored
+- =build= generates the CA and test keys once, in =ca/= and =keys/=; they are git-ignored
 
 ** Settings
 | Variable       | Default                       | Purpose                                     |
