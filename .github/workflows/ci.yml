@@ -1,0 +1,134 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+  # Release re-runs these checks against the tagged commit.
+  workflow_call:
+
+# A literal prefix: inside a call, github.workflow is the caller's name and would share its group.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  go-lint:
+    name: Go lint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: go-ssh-keysign
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go-ssh-keysign/go.mod
+          cache-dependency-path: go-ssh-keysign/go.sum
+
+      - name: install golangci-lint
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh | sh -s -- -b "$(go env GOPATH)/bin" v2.15.0
+          golangci-lint version
+
+      - name: lint
+        run: make lint
+
+  go-test:
+    name: Go test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: go-ssh-keysign
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go-ssh-keysign/go.mod
+          cache-dependency-path: go-ssh-keysign/go.sum
+
+      - name: test
+        run: make test
+
+  go-build:
+    name: Go build and package
+    needs: [go-lint, go-test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go-ssh-keysign/go.mod
+          cache-dependency-path: go-ssh-keysign/go.sum
+
+      - name: build
+        working-directory: go-ssh-keysign
+        run: make build
+
+      - name: install nfpm
+        run: |
+          echo 'deb [trusted=yes] https://repo.goreleaser.com/apt/ /' | sudo tee /etc/apt/sources.list.d/goreleaser.list
+          sudo apt-get update
+          sudo apt-get install -y nfpm
+
+      - name: package
+        run: |
+          mkdir -p dist
+          nfpm pkg --packager archlinux --config nfpm.yaml --target dist/
+          nfpm pkg --packager deb --config nfpm.yaml --target dist/
+          ls -l dist
+
+  server:
+    name: Server build and docker image
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '21'
+          distribution: temurin
+          cache: maven
+
+      - name: build
+        run: mvn verify --batch-mode -Pproduction
+
+      - name: read app version
+        id: app
+        run: echo "version=$(mvn help:evaluate -Dexpression=project.version --projects ssh-key-signer-server -q -DforceStdout)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Nothing is pushed: the image is only built, for every platform the release publishes.
+      - name: build docker image
+        working-directory: server/ssh-key-signer-server
+        env:
+          APP_VERSION: ${{ steps.app.outputs.version }}
+        run: docker buildx bake
+
+  all-checks:
+    name: All checks passed
+    needs: [go-lint, go-test, go-build, server]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: require every check to have passed
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          if [ "$(jq -r 'all(. == "success")' <<< "$RESULTS")" != true ]; then
+            echo "::error::A check did not pass." >&2
+            exit 1
+          fi

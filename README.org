@@ -47,3 +47,7 @@ Pacman will automatically fetch and verify the accompanying =.sig= file.
 For background information, see:
 - https://wiki.archlinux.org/title/Package_signing
 - https://man.archlinux.org/man/pacman-key.8
+
+* Releasing
+
+See [[file:RELEASE.md][RELEASE.md]].
