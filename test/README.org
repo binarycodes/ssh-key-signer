@@ -1,0 +1,39 @@
+* End-to-end test stack
+
+Runs the locally built server image and the locally built CLI against Postgres and Keycloak.
+
+** Requirements
+- docker with compose (or podman, see below)
+- go, make, file, ssh-keygen
+- JDK 25 and maven
+
+** Usage
+#+begin_src sh
+./run.sh          # same as host
+./run.sh build    # CA and test keys, CLI for linux/<go arch>, server jar and image ssh-key-signer-server:local
+./run.sh host     # build, sign keys/dummy-host-key.pub with client credentials
+./run.sh user     # build, sign keys/test-user-key.pub with the device flow (interactive)
+./run.sh down     # remove a stack left behind by a killed run
+#+end_src
+
+- =host= and =user= leave nothing behind
+  - a fresh stack per run, removed on exit; Postgres keeps its data in memory
+  - certificates exist only in the client container and are printed with =ssh-keygen -L=
+
+- Keycloak is reached as =sso.localhost:8090= from both the browser and the containers
+  - Keycloak takes the token issuer from the login URL, and the server only accepts =http://sso.localhost:8090/realms/my-test-realm=
+  - browsers resolve =*.localhost= to loopback; Chrome and Firefox do, Safari may not
+- The CLI runs in the =client= container on the compose network, not on the host
+  - =../go-ssh-keysign/bin= is mounted, so rebuilding the CLI needs no image rebuild
+- =user= prints a device URL: open it as-is, log in as =binarycodes= / =binarycodes=
+- =build= generates the CA and test keys once, in =ca/= and =keys/=; they are git-ignored
+
+** Settings
+| Variable       | Default                       | Purpose                                     |
+|----------------+-------------------------------+---------------------------------------------|
+| =ENGINE=       | =docker=                      | builds the server image                     |
+| =COMPOSE=      | =$ENGINE compose=             | runs the stack                              |
+| =SERVER_IMAGE= | =ssh-key-signer-server:local= | tag the server image is built as and run from |
+| =GO_ARCH=      | =go env GOARCH=               | architecture of the container engine        |
+
+For podman: =ENGINE=podman ./run.sh=.

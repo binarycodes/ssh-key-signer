@@ -4,16 +4,15 @@ networks:
   keyserver:
     driver: bridge
 
-volumes:
-  db_data:
-    
 services:
   db:
     image: postgres:17.4-alpine
     ports:
       - 5432:5432/tcp
+    # In memory: a test run leaves no volume behind.
+    tmpfs:
+      - /var/lib/postgresql/data
     volumes:
-      - db_data:/var/lib/postgresql/data
       - ./init_db/init.sql:/docker-entrypoint-initdb.d/init.sql
     environment:
       - POSTGRES_PASSWORD=root_pw
@@ -55,7 +54,11 @@ services:
       retries: 15
     command: --verbose start-dev --health-enabled=true --import-realm
     networks:
-      - keyserver
+      keyserver:
+        # Browsers resolve *.localhost to loopback, containers resolve it through this alias:
+        # both log in under the same issuer the server validates against.
+        aliases:
+          - sso.localhost
   sso-init:
     image: node:latest
     depends_on:
@@ -76,11 +79,29 @@ services:
         condition: service_healthy
       sso-init:
         condition: service_completed_successfully
-    image: binarycodes/ssh-key-signer:latest
+    image: ${SERVER_IMAGE:-ssh-key-signer-server:local}
     ports:
       - "8088:8088/tcp"
     volumes:
       - ./application-prod.yml:/app/application-prod.yml
       - ./ca:/app/ca
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8088/actuator/health/readiness"]
+      interval: 5s
+      timeout: 2s
+      retries: 30
+    networks:
+      - keyserver
+  # Runs the locally built CLI inside the network: a Linux binary, and the server address resolves here.
+  client:
+    profiles: [client]
+    build: ./client
+    depends_on:
+      ssh-keysigner-server:
+        condition: service_healthy
+    volumes:
+      - ../go-ssh-keysign/bin:/opt/ssh-keysign:ro
+      - ./client:/config:ro
+      - ./keys:/src/keys:ro
     networks:
       - keyserver
