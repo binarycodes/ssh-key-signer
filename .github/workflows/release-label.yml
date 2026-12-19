@@ -1,0 +1,68 @@
+name: Release label
+
+# A required check on main. It runs on every PR and passes when there is no prepare-release
+# label, because a required check that never reports blocks the merge.
+on:
+  pull_request:
+    types: [opened, edited, labeled, unlabeled, synchronize, reopened]
+    branches: [main]
+
+concurrency:
+  group: release-label-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Release label
+    runs-on: ubuntu-latest
+    steps:
+      - name: check for a prepare-release label
+        id: labelled
+        env:
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
+        run: |
+          if tr ' ' '\n' <<< "$LABELS" | grep -q '^prepare-release'; then
+            echo "labelled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No prepare-release label: nothing to check."
+          fi
+
+      # The PR's merge commit: the release would be prepared from what this PR leaves on main.
+      - uses: actions/checkout@v7
+        if: steps.labelled.outputs.labelled == 'true'
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v6
+        if: steps.labelled.outputs.labelled == 'true'
+        with:
+          java-version: '21'
+          distribution: temurin
+          cache: maven
+
+      - name: install git-cliff
+        if: steps.labelled.outputs.labelled == 'true'
+        run: pip install --quiet git-cliff==2.14.2
+
+      - name: plan the release
+        id: plan
+        if: steps.labelled.outputs.labelled == 'true'
+        env:
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: tools/release-plan
+
+      - name: preview the release notes
+        if: steps.plan.outputs.labelled == 'true'
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          BUMP: ${{ steps.plan.outputs.bump }}
+        run: |
+          {
+            echo "## Merging prepares $VERSION (a $BUMP bump)"
+            echo
+            git cliff --unreleased --tag "v$VERSION" --with-tag-message "$(cat "$RUNNER_TEMP/summary.md")" --strip all
+          } >> "$GITHUB_STEP_SUMMARY"
